@@ -8,10 +8,13 @@
 WHENEVER SQLERROR EXIT SQL.SQLCODE
 WHENEVER OSERROR  EXIT FAILURE
 
-SET SQLBLANKLINES ON        -- the query has blank lines between CTEs
+-- the query has blank lines between CTEs
+SET SQLBLANKLINES ON
 SET ECHO OFF
-SET TERMOUT OFF             -- do not print rows on screen (faster)
-SET FEEDBACK OFF            -- no "n rows selected" line in the CSV
+-- do not print rows on screen (faster)
+SET TERMOUT OFF
+-- no "n rows selected" line in the CSV
+SET FEEDBACK OFF
 SET VERIFY OFF
 SET HEADING ON
 SET PAGESIZE 50000
