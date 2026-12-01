@@ -158,7 +158,10 @@ billing_ok AS (
 catalogue AS (
     SELECT /*+ MATERIALIZE */
            UPPER(TRIM(PCRF_SERVICE_NAME)) AS svc_key,
-           MAX(PCRF_QOUTA_VALUE_GB)       AS catalogue_quota_gb
+           -- column is text: convert to number (bad values -> NULL)
+           MAX(CASE WHEN REGEXP_LIKE(TRIM(PCRF_QOUTA_VALUE_GB), '^[0-9]+(\.[0-9]+)?$')
+                    THEN TO_NUMBER(TRIM(PCRF_QOUTA_VALUE_GB)) END)
+                                          AS catalogue_quota_gb
     FROM   RP7VFEPIDAT.RD_T_DSL_PRODUCT_CATALOGUE
     WHERE  PROD_TYPE_NAME = 'Main Bundle'
     AND    UPPER(PCRF_SERVICE_NAME) NOT LIKE '%_GC_%' 
