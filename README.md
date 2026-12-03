@@ -1,677 +1,505 @@
-sudo -i -u raidprd
-[raidprd@DCHQRAIDAPP02-N ~]$ cat /project/PLATFORM_INTEGRITY/utils/files_checker.py
+cat adsl_expiry_date_mismatch.py
 import os
 import sys
 
-PROJECT_ROOT = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..")
-)
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, PROJECT_ROOT)
 
-import glob
 import argparse
-import gzip
-import shutil
-import subprocess
-from datetime import datetime, timedelta
-from utils.send_mail import send_mail
+from datetime import datetime
+from config.duckdb_connection import duckdb_connection
 from utils.logger import get_logger
+from utils.export_to_oracle import prepare_ctl
+from utils.export_to_oracle import run_sqlldr
 
 
-# =============================================================================
-# EXAMPLES
-# =============================================================================
-
-# Check all flows
-# files_check("20260706")
-
-# Check only HLR
-# files_check("20260706", "hlr")
-
-
-# =============================================================================
-# FLOW CONFIGURATION
-# =============================================================================
-
-
-FLOW_CONFIG = {
-    "siebel": {
-        "notify": True,
-        "server": "10.179.9.210 / 10.179.9.211",
-        "directory": "/RAIDdata/PI/SIEBEL/raw",
-        "patterns": [
-            "SIEBEL_CUST_PROFILE_{run_date}.csv.gz",
-        ],
-        "check_empty": True,
-        "min_rows": 50000000,
-        "to": ["TechIT-BI-ApplicationSupport@vodafone.com.eg"],
-        "cc": ["TechIT-BSRevenueAssurance@vodafone.com.eg"],
-        "check_time": "04:00",
-    },
-
-    "bscs": {
-        "notify": True,
-        "server": "10.179.9.210 / 10.179.9.211",
-        "directory": "/RAIDdata/PI/BSCS/raw",
-        "patterns": [
-            "CONTRACT_PROFILE_{run_date}.csv.gz",
-        ],
-        "check_empty": True,
-        "min_rows": 50000000,
-        "to": ["TechIT-BI-ApplicationSupport@vodafone.com.eg"],
-        "cc": ["TechIT-BSRevenueAssurance@vodafone.com.eg"],
-        "check_time": "04:00",
-    },
-
-    "hss": {
-        "notify": True,
-        "server": "10.179.9.210 / 10.179.9.211",
-        "directory": "/RAIDdata/PI/HSS/raw",
-        "patterns": [
-            "hssSubscription_{run_date}.*.csv.gz",
-            "hssAliasRepData_{run_date}.*.csv.gz",
-            "TotalofAllHSSProfiles_{run_date}.txt.gz",
-            "Status_dump_{run_date}.txt.gz",
-            "VOLTE_APNs_{run_date}.txt.gz"
-        ],
-        "check_empty": True,
-        "to": ["SMVoiceCSDBSupport@vodafone.com.eg"],
-        "cc": ["TechIT-BSRevenueAssurance@vodafone.com.eg"],
-        "check_time": "10:00",
-    },
-
-    "hlr": {
-        "notify": True,
-        "server": "10.179.9.210 / 10.179.9.211",
-        "directory": "/RAIDdata/PI/HLR/in",
-        "patterns": [
-            "reconDump.*.{run_date}.gz",
-            "freshMNP_{run_date}.csv.gz",
-            "multiSim_{run_date}.*.gz"
-        ],
-        "check_empty": True,
-        "to": ["SMVoiceCSDBSupport@vodafone.com.eg"],
-        "cc": ["TechIT-BSRevenueAssurance@vodafone.com.eg"],
-        "check_time": "10:00",
-    },
-
-    "hlr_camel": {
-        "notify": True,
-        "server": "10.179.9.210 / 10.179.9.211",
-        "directory": "/RAIDdata/PI/HLR/in_CAMEL",
-        "patterns": [
-            "dumpCAMEL.*.{run_date}.gz"
-        ],
-        "check_empty": True,
-        "to": ["SMVoiceCSDBSupport@vodafone.com.eg"],
-        "cc": ["TechIT-BSRevenueAssurance@vodafone.com.eg"],
-        "check_time": "10:00",
-    },
-
-    "charging": {
-        "notify": True,
-        "server": "10.179.9.210 / 10.179.9.211",
-        "directory": "/RAIDdata/PI/IN/raw",
-        "patterns": [
-            "BALANCES*_{run_date}.TXT.gz",
-            "Community*_{run_date}.csv.gz",
-            "Offers_SDP*_{run_date}.csv.gz",
-            "PAMSDP_*_{run_date}.csv.gz",
-            "offersdump_{run_date_minus_one}.txt.gz"
-        ],
-        "check_empty": True,
-        "to": ["TechIT-BI-ApplicationSupport@vodafone.com.eg"],
-        "cc": ["TechIT-BSRevenueAssurance@vodafone.com.eg"],
-        "check_time": "10:00",
-    },
-
-    "charging_accumulators": {
-        "notify": True,
-        "server": "10.179.9.210 / 10.179.9.211",
-        "directory": "/RAIDdata/PI/IN/ACCUMULATORS",
-        "patterns": [
-            "ACC*_{run_date}.csv.gz"
-        ],
-        "check_empty": True,
-        "to": ["TechIT-BSRevenueAssurance@vodafone.com.eg"],
-        "cc": [],
-        "check_time": "11:00",
-    },
-
-
-    "med": {
-        "notify": True,
-        "server": "PULLED BY US FROM THEIR DB",
-        "directory": "/RAIDdata/PI/MED/raw",
-        "patterns": [
-            "MED_DUMP_{run_date}.txt.gz",
-        ],
-        "check_empty": True,
-        "min_rows": 10000000,
-        "to": ["TechIT-BSRevenueAssurance@vodafone.com.eg"],
-        "cc": [],
-        "check_time": "11:00",
-    },
-
-    "enum": {
-        "notify": True,
-        "server": "PULLED BY US FROM THEIR MACHINE",
-        "directory": "/RAIDdata/PI/ENUM/raw",
-        "patterns": [
-            "ENUM_ZAH_{enum_date}-*"
-        ],
-        "check_empty": False,
-        "to": ["TechIT-BSRevenueAssurance@vodafone.com.eg"],
-        "cc": [],
-        "check_time": "04:00",
-    },
-}
-
-
-MAIL_FLAG_DIR = "/project/PLATFORM_INTEGRITY/utils/files_checker_mail_flag"
-os.makedirs(MAIL_FLAG_DIR, exist_ok=True)
-
-
-def get_mail_flag(flow_name, run_date):
-    return os.path.join(
-        MAIL_FLAG_DIR,
-        f"{flow_name}_{run_date}.sent"
-    )
-
-
-def mail_already_sent(flow_name, run_date):
-    return os.path.exists(get_mail_flag(flow_name, run_date))
-
-
-def mark_mail_sent(flow_name, run_date):
-    with open(get_mail_flag(flow_name, run_date), "w"):
-        pass
-
-
-def clear_mail_flag(flow_name, run_date):
-    flag = get_mail_flag(flow_name, run_date)
-
-    if os.path.exists(flag):
-        os.remove(flag)
-
-
-# =============================================================================
-# FILE VALIDATION
-# =============================================================================
-
-
-def is_valid_dump(file_path, min_rows=None):
-    """
-    Validate gzip dump.
-
-    If min_rows is provided:
-        - validate gzip
-        - count rows
-        - enforce minimum rows
-
-    Otherwise:
-        - validate gzip
-        - ensure header exists
-        - ensure at least one data row exists
-    """
-
-    try:
-
-        with gzip.open(file_path, "rt", errors="ignore") as f:
-
-            # Header
-            first_line = next(
-                (line.strip() for line in f if line.strip()),
-                None
-            )
-
-            if first_line is None:
-                return False, 0
-
-            # ==========================================================
-            # Simple validation (no row count)
-            # ==========================================================
-            if min_rows is None:
-
-                second_line = next(
-                    (line.strip() for line in f if line.strip()),
-                    None
-                )
-
-                if second_line is None:
-                    return False, 0
-
-                return True, 1
-
-        # ==============================================================
-        # Row-count validation
-        # ==============================================================
-
-        result = subprocess.run(
-            f'zcat "{file_path}" | wc -l',
-            shell=True,
-            capture_output=True,
-            text=True,
-            check=True
-        )
-
-        total_lines = int(result.stdout.strip())
-
-        # Exclude header
-        row_count = max(total_lines - 1, 0)
-
-        if row_count == 0:
-            return False, 0
-
-        if row_count < min_rows:
-            return False, row_count
-
-        return True, row_count
-
-    except Exception:
-        return False, 0
-
-
-def move_to_bad(file_path, directory, logger):
-
-    bad_directory = directory.replace("/raw", "/bad")
-
-    os.makedirs(bad_directory, exist_ok=True)
-
-    bad_path = os.path.join(
-        bad_directory,
-        os.path.basename(file_path)
-    )
-
-    try:
-
-        shutil.move(file_path, bad_path)
-
-        logger.warning(
-            "Invalid file moved to bad directory: %s -> %s",
-            file_path,
-            bad_path
-        )
-
-    except Exception as e:
-
-        logger.exception(
-            "Failed to move invalid file to bad directory: "
-            "%s | error=%s",
-            file_path,
-            str(e)
-        )
-
-
-# =============================================================================
-# EMAIL
-# =============================================================================
-
-def send_missing_dump_email(
-    flow_name,
-    config,
-    run_date,
-    missing_files,
-    logger
-):
-
-    enum_date = datetime.strptime(
-        run_date,
-        "%Y%m%d"
-    ).strftime("%a-%-d-%b-%Y")
-
-
-    run_date_minus_one = (
-    datetime.strptime(run_date, "%Y%m%d")
-    - timedelta(days=1)
-    ).strftime("%Y%m%d")
-
-    if not config.get("notify", True):
-
-        logger.info(
-            "Email notification disabled for %s.",
-            flow_name.upper()
-        )
-
-        return
-
-    expected_patterns = "\n".join(
-        pattern.format(
-            run_date=run_date,
-            enum_date=enum_date,
-            run_date_minus_one=run_date_minus_one
-        )
-        for pattern in config["patterns"]
-    )
-
-    missing_dump_list = "\n".join(missing_files)
-
-    logger.warning(
-        "Sending missing dump email for %s. Missing files: %s",
-        flow_name.upper(),
-        ", ".join(missing_files)
-    )
-
-    send_mail(
-        to=config["to"],
-        cc=config["cc"],
-        subject=f"[Missing Dump] {flow_name.upper()} - {run_date}",
-        content=f"""Dear Team,
-
-The required {flow_name.upper()} dump(s) for the below date have not been received.
-
-========================================================================
-
-Date:
-{run_date}
-
-Server(s):
-{config["server"]}
-
-Directory:
-{config["directory"]}
-
-Expected Filename Pattern(s):
-{expected_patterns}
-
-Missing Dump(s):
-{missing_dump_list}
-
-========================================================================
-
-Kindly send the missing dump(s) at the earliest to minimize the impact on business team reports.
-
-Regards,
-PI Team
-"""
-    )
-
-    logger.info(
-        "Missing dump email sent successfully for %s.",
-        flow_name.upper()
-    )
-
-
-# =============================================================================
-# FILE CHECK
-# =============================================================================
-
-def files_check(run_date: str, flow: str = None):
-
-    enum_date = datetime.strptime(
-        run_date,
-        "%Y%m%d"
-    ).strftime("%a-%-d-%b-%Y")
-
-    run_date_minus_one = (
-    datetime.strptime(run_date, "%Y%m%d")
-    - timedelta(days=1)
-    ).strftime("%Y%m%d")
+def export_expiry_date_mismatch(run_date: str, con=None):
 
     logger = get_logger(
-        flow="files_check",
+        flow="expiry_date_mismatch",
         log_dir=None,
         run_date=run_date
     )
 
-    logger.info(
-        "Starting file validation. run_date=%s, flow=%s",
-        run_date,
-        flow if flow else "ALL"
-    )
+    try:
+        if con is None:
+            con = duckdb_connection()
+
+        logger.info("###########################################################")
+        logger.info(f"###### expiry_date_mismatch for run_date= {run_date} ######")
+        logger.info("###########################################################")
+
+        start_time = datetime.now()
+
+        pcrf_dump = f"/project/PLATFORM_INTEGRITY/exports/pcrf_filtered_{run_date}*"
+        bscs_dump = f"/project/PLATFORM_INTEGRITY/exports/bscs_profiles_adsl_{run_date}*"
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE pcrf_src AS
+            SELECT RUN_DATE, MSISDN, SERVICE_NAME, VALID_DATE, EXPIRY_DATE, CUSTOMER_STATUS
+            FROM read_csv_auto('{pcrf_dump}', all_varchar=true, ignore_errors=True)
+        """)
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE bscs_src AS
+            SELECT RUN_DATE, MSISDN, "TYPE", PRICE_GROUP
+            FROM read_csv_auto('{bscs_dump}', all_varchar=true, ignore_errors=True)
+        """)
+
+        con.execute("""
+            CREATE OR REPLACE TABLE expiry_date_mismatch AS
+            SELECT DISTINCT
+                   TRY_CAST(pcrf.RUN_DATE AS DATE)                                     AS RUN_DATE,
+                   pcrf.MSISDN,
+                   STRING_AGG(pcrf.SERVICE_NAME, ',' ORDER BY pcrf.SERVICE_NAME)       AS SERVICE_NAME,
+                   CAST(TRY_CAST(pcrf.VALID_DATE  AS TIMESTAMP) AS DATE)               AS VALID_DATE,
+                   CAST(TRY_CAST(pcrf.EXPIRY_DATE AS TIMESTAMP) AS DATE)               AS EXPIRY_DATE
+            FROM pcrf_src pcrf
+            LEFT OUTER JOIN bscs_src billing
+                ON pcrf.MSISDN = billing.MSISDN
+            WHERE (
+                    (billing."TYPE" LIKE '%PRE%'
+                     AND pcrf.SERVICE_NAME NOT LIKE '%Th%'
+                     AND pcrf.SERVICE_NAME NOT LIKE '%OnHold%')
+                 OR (billing."TYPE" LIKE '%POST%'
+                     AND pcrf.SERVICE_NAME IN (
+                         SELECT DISTINCT PCRF_SERVICE_NAME
+                         FROM PC_DSL
+                         WHERE FREQUENCY LIKE '%OnDemand%'
+                           AND (PROD_TYPE_NAME = 'Addon' OR PROD_TYPE_NAME = 'DSL Promotion')
+                           AND PCRF_SERVICE_NAME NOT LIKE '%_R%'
+                           AND PCRF_TYPE LIKE '%POSTPAID%'
+                     ))
+                  )
+              AND (NULLIF(TRIM(pcrf.EXPIRY_DATE), '') IS NULL
+                   OR TRY_CAST(pcrf.EXPIRY_DATE AS TIMESTAMP) < CURRENT_DATE - 1)
+              AND pcrf.CUSTOMER_STATUS = '1'
+              AND pcrf.SERVICE_NAME NOT LIKE '%Th%'
+              AND pcrf.SERVICE_NAME NOT LIKE '%OnHold%'
+              AND billing.PRICE_GROUP NOT IN ('TEST PHONES',
+                                              'Pre-paid Test SIM',
+                                              'Test Individuals',
+                                              'Dummy PG')
+            GROUP BY pcrf.RUN_DATE, pcrf.MSISDN, pcrf.VALID_DATE, pcrf.EXPIRY_DATE
+        """)
+
+        count = con.execute("SELECT COUNT(*) FROM expiry_date_mismatch").fetchone()[0]
+        logger.info(f"Total processed rows: {count}")
+
+        if count == 0:
+            raise ValueError(f"expiry_date_mismatch produced 0 rows for RUN_DATE= {run_date}; check source files and filters")
+
+        logger.info(f"Exporting expiry_date_mismatch_{run_date}.csv ..")
+        con.execute(f"""COPY expiry_date_mismatch TO '/project/PLATFORM_INTEGRITY/exports/expiry_date_mismatch_{run_date}.csv' (HEADER, DELIMITER ',')""")
+
+        logger.info("Inserting into EXPIRY_DATE_MISMATCH table ..")
+        ctl_file = prepare_ctl("expiry_date_mismatch", run_date)
+        run_sqlldr("expiry_date_mismatch", run_date, ctl_file=ctl_file)
+        logger.info("Insertion done")
+
+        end_time = datetime.now()
+        logger.info("expiry_date_mismatch job finished")
+        logger.info(f"expiry_date_mismatch total duration: {end_time - start_time}")
+    except Exception as e:
+        logger.exception(f"expiry_date_mismatch failed for run_date= {run_date} | error= {str(e)}")
+        raise
 
-    if flow:
-
-        if flow not in FLOW_CONFIG:
-            logger.error("Unknown flow: %s", flow)
-            raise ValueError(f"Unknown flow: {flow}")
-
-        flows = {
-            flow: FLOW_CONFIG[flow]
-        }
-
-    else:
-        flows = FLOW_CONFIG
-
-    missing = {}
-    flow_status = {}
-
-    now = datetime.now()
-    current_time = now.time()
-    today = now.strftime("%Y%m%d")
-
-    enforce_check_time = (
-        run_date == today
-    )
-
-    for flow_name, config in flows.items():
-
-        check_time = datetime.strptime(
-            config["check_time"],
-            "%H:%M"
-        ).time()
-
-        if enforce_check_time and current_time < check_time:
-
-            logger.info(
-                "Skipping %s (Current=%s | Check Time=%s)",
-                flow_name.upper(),
-                current_time.strftime("%H:%M"),
-                config["check_time"]
-            )
-
-            flow_status[flow_name] = None
-            continue
-
-        logger.info(
-            "Checking %s (Current=%s)",
-            flow_name.upper(),
-            current_time.strftime("%H:%M")
-        )
-
-        missing_files = []
-
-        for pattern in config["patterns"]:
-
-            filename = pattern.format(
-                run_date=run_date,
-                enum_date=enum_date,
-                run_date_minus_one=run_date_minus_one
-            )
-
-            full_pattern = os.path.join(
-                config["directory"],
-                filename
-            )
-
-            matches = glob.glob(full_pattern)
-
-            # =============================================================
-            # FILES FOUND
-            # =============================================================
-
-            if matches:
-
-                if config.get("check_empty", False):
-
-                    valid_found = False
-
-                    for file_path in matches:
-
-                        min_rows = config.get("min_rows")
-
-                        is_valid, row_count = is_valid_dump(file_path,min_rows=min_rows)
-
-                        if is_valid:
-
-                            logger.info(
-                                "Valid dump: %s | rows=%s",
-                                file_path,
-                                f"{row_count:,}"
-                            )
-                            valid_found = True
-
-                        else:
-
-                            logger.warning(
-                                "Invalid dump: %s | rows=%s | expected>=%s",
-                                file_path,
-                                f"{row_count:,}",
-                                f"{min_rows:,}" if min_rows else "N/A"
-                            )
-
-                            move_to_bad(
-                                file_path,
-                                config["directory"],
-                                logger
-                            )
-
-                    # At least one valid file must exist
-                    if not valid_found:
-
-                        missing_files.append(
-                            f"{filename} (INVALID/EMPTY/BELOW_THRESHOLD)"
-                        )
-
-                else:
-
-                    for file_path in matches:
-
-                        logger.info(
-                            "Found: %s",
-                            file_path
-                        )
-
-            # =============================================================
-            # FILE NOT FOUND
-            # =============================================================
-
-            else:
-
-                logger.warning(
-                    "Missing: %s",
-                    full_pattern
-                )
-
-                missing_files.append(
-                    filename
-                )
-
-        # =============================================================
-        # FLOW HAS MISSING/INVALID FILES
-        # =============================================================
-
-        if missing_files:
-
-            flow_status[flow_name] = 0
-            missing[flow_name] = missing_files
-
-            logger.warning(
-                "%s has %d missing/invalid file(s).",
-                flow_name.upper(),
-                len(missing_files)
-            )
-
-            if not mail_already_sent(
-                flow_name,
-                run_date
-            ):
-
-                send_missing_dump_email(
-                    flow_name,
-                    config,
-                    run_date,
-                    missing_files,
-                    logger
-                )
-
-                mark_mail_sent(
-                    flow_name,
-                    run_date
-                )
-
-            else:
-
-                logger.info(
-                    "Missing dump email already sent for %s (%s).",
-                    flow_name.upper(),
-                    run_date
-                )
-
-        # =============================================================
-        # FLOW IS OK
-        # =============================================================
-
-        else:
-
-            flow_status[flow_name] = 1
-
-            clear_mail_flag(
-                flow_name,
-                run_date
-            )
-
-            logger.info(
-                "All expected files received for %s.",
-                flow_name.upper()
-            )
-
-    # =============================================================
-    # FINAL RESULT
-    # =============================================================
-
-    if missing:
-
-        error = [
-            "Missing/invalid required dumps:\n"
-        ]
-
-        for flow_name, files in missing.items():
-
-            error.append(
-                flow_name.upper()
-            )
-
-            for file in files:
-
-                error.append(
-                    os.path.join(
-                        FLOW_CONFIG[flow_name]["directory"],
-                        file
-                    )
-                )
-
-            error.append("")
-
-        error_message = "\n".join(error)
-
-        logger.error(
-            error_message
-        )
-
-        return flow_status
-
-    logger.info(
-        "File validation completed successfully."
-    )
-
-    return flow_status
-
-
-# =============================================================================
-# MAIN
-# =============================================================================
 
 if __name__ == "__main__":
-
     parser = argparse.ArgumentParser()
+    parser.add_argument("--run_date", required=True)
+    args = parser.parse_args()
+    export_expiry_date_mismatch(run_date=args.run_date)
 
-    parser.add_argument(
-        "--run_date",
-        required=True
+
+
+if i want to put inside it the folowing count script but to call it after this exports a file like do we use to do did u get what i want? 
+
+cat adsl_expiry_date_mismatch_count.py
+import os
+import sys
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, PROJECT_ROOT)
+
+import argparse
+from datetime import datetime
+from config.duckdb_connection import duckdb_connection
+from utils.logger import get_logger
+from utils.export_to_oracle import prepare_ctl
+from utils.export_to_oracle import run_sqlldr
+
+
+def export_expiry_date_mismatch_count(run_date: str, con=None):
+
+    logger = get_logger(
+        flow="expiry_date_mismatch_count",
+        log_dir=None,
+        run_date=run_date
     )
 
+    try:
+        if con is None:
+            con = duckdb_connection()
+
+        logger.info("###########################################################")
+        logger.info(f"###### expiry_date_mismatch_count for run_date= {run_date} ######")
+        logger.info("###########################################################")
+
+        start_time = datetime.now()
+
+        # PFM_BSCS_ADSL
+        bscs_dump = f"/project/PLATFORM_INTEGRITY/exports/bscs_profiles_adsl_{run_date}*"
+        # RD_T_PCRF_EXPIRY_DATE_MISMATCH (output CSV of the expiry_date_mismatch job)
+        expiry_date_mismatch_dump = f"/project/PLATFORM_INTEGRITY/exports/expiry_date_mismatch_{run_date}*"
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE bscs_src AS
+            SELECT RUN_DATE, MSISDN
+            FROM read_csv_auto('{bscs_dump}', all_varchar=true, ignore_errors=True)
+        """)
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE expiry_date_mismatch_src AS
+            SELECT RUN_DATE, MSISDN
+            FROM read_csv_auto('{expiry_date_mismatch_dump}', all_varchar=true, ignore_errors=True)
+        """)
+
+        con.execute("""
+            CREATE OR REPLACE TABLE expiry_date_mismatch_count AS
+            WITH Total_Base AS
+            (
+                SELECT TRY_CAST(RUN_DATE AS DATE) AS RUN_DATE,
+                       COUNT(*)                   AS TOTAL_BASE
+                FROM bscs_src
+                GROUP BY 1
+            ),
+            All_Status_Mis AS
+            (
+                SELECT TRY_CAST(RUN_DATE AS DATE) AS RUN_DATE,
+                       COUNT(*)                   AS STATUS_MIS_COUNT
+                FROM expiry_date_mismatch_src
+                GROUP BY 1
+            )
+            SELECT B.RUN_DATE,
+                   S.STATUS_MIS_COUNT,
+                   B.TOTAL_BASE,
+                   (B.TOTAL_BASE - S.STATUS_MIS_COUNT)                          AS VARIANCE,
+                   ROUND((S.STATUS_MIS_COUNT / NULLIF(B.TOTAL_BASE, 0)) * 100, 2) AS PERCENTAGE
+            FROM Total_Base B
+            JOIN All_Status_Mis S
+                ON B.RUN_DATE = S.RUN_DATE
+        """)
+
+        count = con.execute("SELECT COUNT(*) FROM expiry_date_mismatch_count").fetchone()[0]
+        logger.info(f"Total processed rows: {count}")
+
+        if count == 0:
+            raise ValueError(f"expiry_date_mismatch_count produced 0 rows for RUN_DATE= {run_date}; check source files and filters")
+
+        logger.info(f"Exporting expiry_date_mismatch_count_{run_date}.csv ..")
+        con.execute(f"""COPY expiry_date_mismatch_count TO '/project/PLATFORM_INTEGRITY/exports/expiry_date_mismatch_count_{run_date}.csv' (HEADER, DELIMITER ',')""")
+
+        logger.info("Inserting into EXPIRY_DATE_MISMATCH_COUNT table ..")
+        ctl_file = prepare_ctl("expiry_date_mismatch_count", run_date)
+        run_sqlldr("expiry_date_mismatch_count", run_date, ctl_file=ctl_file)
+        logger.info("Insertion done")
+
+        end_time = datetime.now()
+        logger.info("expiry_date_mismatch_count job finished")
+        logger.info(f"expiry_date_mismatch_count total duration: {end_time - start_time}")
+    except Exception as e:
+        logger.exception(f"expiry_date_mismatch_count failed for run_date= {run_date} | error= {str(e)}")
+        raise
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run_date", required=True)
+    args = parser.parse_args()
+    export_expiry_date_mismatch_count(run_date=args.run_date)
+
+
+    for expiry date  
+
+
+    i want to do the same sor the following cat adsl_quota_consumption_cases.py
+import os
+import sys
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, PROJECT_ROOT)
+
+import argparse
+from datetime import datetime, timedelta
+from config.duckdb_connection import duckdb_connection
+from utils.logger import get_logger
+from utils.export_to_oracle import prepare_ctl
+from utils.export_to_oracle import run_sqlldr
+
+
+def export_quota_consumption_cases(run_date: str, con=None):
+
+    logger = get_logger(
+        flow="quota_consumption_cases",
+        log_dir=None,
+        run_date=run_date
+    )
+
+    try:
+        if con is None:
+            con = duckdb_connection()
+
+        logger.info("###########################################################")
+        logger.info(f"###### quota_consumption_cases for run_date= {run_date} ######")
+        logger.info("###########################################################")
+
+        start_time = datetime.now()
+
+
+        pcrf_dump = f"/project/PLATFORM_INTEGRITY/exports/pcrf_filtered_{run_date}*"
+        pcrf_consumption_dump = f"/project/PLATFORM_INTEGRITY/exports/pcrf_consum_filtered_{run_date}*"
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE pcrf_src AS
+            SELECT RUN_DATE,MSISDN,CUSTOMER_STATUS
+            FROM read_csv_auto('{pcrf_dump}', all_varchar=true, ignore_errors=True)
+        """)
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE pcrf_consumption_src AS
+            SELECT RUN_DATE,MSISDN, SERVICE_NAME , EXPECTED_ORG_QUOTA,EXPECTED_TAX_QUOTA ,QUOTA_SUM
+            FROM read_csv_auto('{pcrf_consumption_dump}', all_varchar=true, ignore_errors=True)
+        """)
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE quota_consumption_cases AS
+            WITH consum AS (
+                SELECT TRY_CAST(RUN_DATE AS DATE)            AS run_date,
+                       MSISDN                                AS msisdn,
+                       SERVICE_NAME                          AS service_name,
+                       COALESCE(TRY_CAST(QUOTA_SUM AS DOUBLE),0)         AS quota_sum,
+                       COALESCE(TRY_CAST(EXPECTED_ORG_QUOTA AS DOUBLE),0)    AS expected_org_quota,
+                       TRY_CAST(EXPECTED_TAX_QUOTA AS DOUBLE) AS expected_tax_quota
+                FROM pcrf_consumption_src
+                WHERE TRY_CAST(RUN_DATE AS DATE) = CAST(strptime('{run_date}', '%Y%m%d') AS DATE)
+            )
+            SELECT *
+            FROM (
+                SELECT DISTINCT
+                       consum.run_date,
+                       consum.msisdn,
+                       consum.service_name,
+                       ROUND(consum.quota_sum / 1024 / 1024, 1) AS quota_sum_gb,
+                       consum.expected_org_quota,
+                       consum.expected_tax_quota,
+
+                       CASE
+                            WHEN ROUND(consum.quota_sum / 1024 / 1024, 1) = consum.expected_org_quota
+                            THEN 0
+
+                            WHEN ROUND(consum.quota_sum / 1024 / 1024, 1) =
+                                 (consum.expected_org_quota + consum.expected_tax_quota)
+                                 AND catalogue.pcrf_type LIKE '%PREPAID%'
+                                 AND catalogue.prod_type_name = 'Main Bundle'
+                            THEN 0
+
+                            WHEN ROUND(consum.quota_sum / 1024 / 1024, 1) <>
+                                 (consum.expected_org_quota + consum.expected_tax_quota)
+                                 AND catalogue.pcrf_type LIKE '%PREPAID%'
+                                 AND catalogue.prod_type_name = 'Main Bundle'
+                            THEN ROUND(consum.quota_sum / 1024 / 1024, 1)
+                                 - (consum.expected_org_quota + consum.expected_tax_quota)
+
+                            ELSE ROUND(consum.quota_sum / 1024 / 1024, 1)
+                                 - consum.expected_org_quota
+                       END AS variance,
+
+                       CASE
+                            WHEN catalogue.pcrf_type IS NULL THEN 'NA'
+                            ELSE catalogue.pcrf_type
+                       END AS pcrf_type,
+
+                       CASE
+                            WHEN consum.expected_org_quota = 0
+                             AND consum.expected_tax_quota = 0
+                            THEN 'EXCLUDED'
+                            ELSE 'INCLUDED'
+                       END AS lookup_inclusion
+
+                FROM consum
+
+                LEFT OUTER JOIN
+                (
+                    SELECT pcrf_service_name,
+                           pcrf_type,
+                           prod_type_name
+                    FROM PC_DSL
+                ) catalogue
+                    ON consum.service_name = catalogue.pcrf_service_name
+
+                WHERE consum.msisdn IN
+                (
+                    SELECT MSISDN
+                    FROM pcrf_src
+                    WHERE CUSTOMER_STATUS = '1'
+                )
+            ) t
+            WHERE variance <> 0
+              AND service_name NOT LIKE '%Thrott%'
+              AND service_name NOT LIKE '%Double%'
+              AND service_name NOT LIKE '%Gift%'
+              AND service_name NOT LIKE '%Promo%'
+              AND quota_sum_gb NOT IN (expected_org_quota * 2,
+                                       expected_org_quota * 3,
+                                       expected_org_quota * 4,
+                                       expected_org_quota * 5)
+        """)
+
+        count = con.execute("SELECT COUNT(*) FROM quota_consumption_cases").fetchone()[0]
+        logger.info(f"Total processed rows: {count}")
+
+        if count == 0:
+            raise ValueError(f"quota_consumption_cases produced 0 rows for RUN_DATE= {prev_date}; check source files and filters")
+
+        logger.info(f"Exporting quota_consumption_cases_{run_date}.csv ..")
+        con.execute(f"""COPY quota_consumption_cases TO '/project/PLATFORM_INTEGRITY/exports/quota_consumption_cases_{run_date}.csv' (HEADER, DELIMITER ',')""")
+
+        logger.info("Inserting into QUOTA_CONSUM_CASES table ..")
+        ctl_file = prepare_ctl("quota_consumption_cases", run_date)
+        run_sqlldr("quota_consumption_cases", run_date, ctl_file=ctl_file)
+        logger.info("Insertion done")
+
+        end_time = datetime.now()
+        logger.info("quota_consumption_cases job finished")
+        logger.info(f"quota_consumption_cases total duration: {end_time - start_time}")
+    except Exception as e:
+        logger.exception(f"quota_consumption_cases failed for run_date= {run_date} | error= {str(e)}")
+        raise
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run_date", required=True)
     args = parser.parse_args()
 
-    files_check(
-        run_date=args.run_date
+
+
+cat quota_consum_count.py
+import os
+import sys
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, PROJECT_ROOT)
+
+import argparse
+from datetime import datetime
+from config.duckdb_connection import duckdb_connection
+from utils.logger import get_logger
+from utils.export_to_oracle import prepare_ctl
+from utils.export_to_oracle import run_sqlldr
+
+
+def export_quota_consum_count(run_date: str, con=None):
+
+    logger = get_logger(
+        flow="quota_consum_count",
+        log_dir=None,
+        run_date=run_date
+    )
+
+    try:
+        if con is None:
+            con = duckdb_connection()
+
+        logger.info("###########################################################")
+        logger.info(f"###### quota_consum_count for run_date= {run_date} ######")
+        logger.info("###########################################################")
+
+        start_time = datetime.now()
+
+        pcrf_dump = f"/project/PLATFORM_INTEGRITY/exports/pcrf_filtered_{run_date}*"
+        quota_consumption_cases_dump = f"/project/PLATFORM_INTEGRITY/exports/quota_consumption_cases_{run_date}*"
+
+        # PFM_PCRF_FILTERED
+        con.execute(f"""
+            CREATE OR REPLACE TABLE pcrf_src AS
+            SELECT RUN_DATE, MSISDN
+            FROM read_csv_auto('{pcrf_dump}', all_varchar=true, ignore_errors=True)
+        """)
+
+        # RD_T_PCRF_QUOTA_CONSUM_CASES (output CSV of the quota_consumption_cases job)
+        con.execute(f"""
+            CREATE OR REPLACE TABLE quota_consumption_cases_src AS
+            SELECT RUN_DATE, MSISDN, PCRF_TYPE
+            FROM read_csv_auto('{quota_consumption_cases_dump}', all_varchar=true, ignore_errors=True)
+        """)
+
+        con.execute("""
+            CREATE OR REPLACE TABLE quota_consum_count AS
+            WITH PCRF_Total_Base AS
+            (
+                SELECT TRY_CAST(RUN_DATE AS DATE) AS RUN_DATE,
+                       COUNT(DISTINCT MSISDN)     AS PCRF_TOTAL_BASE
+                FROM pcrf_src
+                GROUP BY 1
+            ),
+            QUOTA_CONSUM AS
+            (
+                SELECT TRY_CAST(RUN_DATE AS DATE) AS RUN_DATE,
+                       CASE
+                           WHEN PCRF_TYPE IN ('PREPAID', 'PREPAID-POSTPAID')
+                               THEN 'PREPAID'
+                           ELSE PCRF_TYPE
+                       END AS PCRF_TYPE_GROUP,
+                       COUNT(DISTINCT MSISDN) AS QUOTA_CONSUM_COUNT
+                FROM quota_consumption_cases_src
+                GROUP BY 1, 2
+            )
+            SELECT
+                B.RUN_DATE,
+                SUM(Q.QUOTA_CONSUM_COUNT)                                              AS QUOTA_CONSUM_COUNT,
+                B.PCRF_TOTAL_BASE,
+                (B.PCRF_TOTAL_BASE - SUM(Q.QUOTA_CONSUM_COUNT))                        AS VARIANCE,
+                ROUND((SUM(Q.QUOTA_CONSUM_COUNT) / NULLIF(B.PCRF_TOTAL_BASE, 0)) * 100, 3) AS PERCENTAGE,
+                Q.PCRF_TYPE_GROUP                                                      AS PCRF_TYPE
+            FROM PCRF_Total_Base B
+            JOIN QUOTA_CONSUM Q
+                ON B.RUN_DATE = Q.RUN_DATE
+            GROUP BY
+                B.RUN_DATE,
+                B.PCRF_TOTAL_BASE,
+                Q.PCRF_TYPE_GROUP
+        """)
+
+        count = con.execute("SELECT COUNT(*) FROM quota_consum_count").fetchone()[0]
+        logger.info(f"Total processed rows: {count}")
+
+        if count == 0:
+            raise ValueError(f"quota_consum_count produced 0 rows for RUN_DATE= {run_date}; check source files and filters")
+
+        logger.info(f"Exporting quota_consum_count_{run_date}.csv ..")
+        con.execute(f"""
+            COPY (SELECT * FROM quota_consum_count ORDER BY PCRF_TYPE)
+            TO '/project/PLATFORM_INTEGRITY/exports/quota_consum_count_{run_date}.csv' (HEADER, DELIMITER ',')
+        """)
+
+        logger.info("Inserting into QUOTA_CONSUM_COUNT table ..")
+        ctl_file = prepare_ctl("quota_consum_count", run_date)
+        run_sqlldr("quota_consum_count", run_date, ctl_file=ctl_file)
+        logger.info("Insertion done")
+
+        end_time = datetime.now()
+        logger.info("quota_consum_count job finished")
+        logger.info(f"quota_consum_count total duration: {end_time - start_time}")
+    except Exception as e:
+        logger.exception(f"quota_consum_count failed for run_date= {run_date} | error= {str(e)}")
+        raise
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run_date", required=True)
+    args = parser.parse_args()
+    export_quota_consum_count(run_date=args.run_date)
+
