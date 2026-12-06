@@ -1,180 +1,261 @@
-import os 
-import sys 
- 
-PROJECT_ROOT = os.path.abspath( 
-os.path.join(os.path.dirname(__file__), "..") 
-) 
-sys.path.insert(0, PROJECT_ROOT) 
- 
-import duckdb 
-import argparse 
-from glob import glob
+import os
+import sys
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, PROJECT_ROOT)
+
+import argparse
 from datetime import datetime, timedelta
-from config.duckdb_connection import duckdb_connection 
-from utils.logger import get_logger 
-from utils.export_to_oracle import prepare_ctl 
-from utils.export_to_oracle import run_sqlldr 
-from utils.dump_vs_database import validate_loaded_data 
-from flows.adsl_procera import load_procera
-from flows.adsl_pcrf_edrs import load_pcrf_edrs
-from utils.functions import archive_processed_dumps
- 
- 
- 
-def export_procera_vs_edrs(run_date: str, con=None): 
- 
-    logger = get_logger( 
-        flow="adsl_procera_vs_edrs", 
-        log_dir=None,   
-        run_date=run_date 
-    ) 
- 
- 
-    try: 
-        if con is None: 
-            con = duckdb_connection() 
-     
-        day_minus_one = (datetime.strptime(run_date, "%Y%m%d") - timedelta(days=1)).strftime("%Y%m%d")
-        logger.info(f"##############################################################") 
-        logger.info(f"###### ADSL PROCERA VS EDRS for run_date= {day_minus_one} ########") 
-        logger.info(f"##############################################################") 
- 
-        start_time = datetime.now() 
-        edrs_consum_dump1 = f"/RAIDdata/PI/PI_PRJ/exports/pcrf_edrs_{run_date}*"
-        edrs_consum_dump2 = f"/RAIDdata/PI/PI_PRJ/exports/pcrf_edrs_{day_minus_one}*"
-        procera_dump = f"/RAIDdata/PI/PI_PRJ/exports/procera_{day_minus_one}*" 
+from config.duckdb_connection import duckdb_connection
+from utils.logger import get_logger
+from utils.export_to_oracle import prepare_ctl
+from utils.export_to_oracle import run_sqlldr
+import importlib.util
+
+# count flow, called after this flow exports its file
+# (same folder as this script; change the path if it lives elsewhere)
+COUNT_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "adsl_quota_consum_count.py")
 
 
-        if not glob(
-            f"/RAIDdata/PI/PI_PRJ/exports/pcrf_edrs_{run_date}.csv*"):
-            logger.warning(f"Missing PCRF EDRS dump for {run_date}. Triggering load_pcrf_consum.")
-            load_pcrf_edrs(run_date=run_date)
-            archive_processed_dumps(f"/project/PLATFORM_INTEGRITY/exports/pcrf_edrs_{run_date}.csv*")
+def _load_count_flow():
+    if not os.path.exists(COUNT_SCRIPT):
+        raise FileNotFoundError(f"Count flow not found: {COUNT_SCRIPT}")
+    spec = importlib.util.spec_from_file_location("adsl_quota_consum_count", COUNT_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-        if not glob(
-            f"/RAIDdata/PI/PI_PRJ/exports/pcrf_edrs_{day_minus_one}.csv*"):
-            logger.warning(f"Missing PCRF EDRS dump for {day_minus_one}. Triggering load_pcrf_consum.")
-            load_pcrf_edrs(run_date=day_minus_one)
-            archive_processed_dumps(f"/project/PLATFORM_INTEGRITY/exports/pcrf_edrs_{day_minus_one}.csv*")
 
-        if not glob(
-            f"/RAIDdata/PI/PI_PRJ/exports/procera_{day_minus_one}*"):
-            logger.warning(f"Missing PROCERA dump for {day_minus_one}. Triggering load_procera.")
-            load_procera(run_date=day_minus_one)
-            archive_processed_dumps(f"/project/PLATFORM_INTEGRITY/exports/procera_{day_minus_one}*") 
- 
-        con.execute(f""" 
-            CREATE OR REPLACE VIEW pcrf_edrs AS 
-            SELECT RUN_DATE,EDR_DATE,TIME,MSISDN,TRIGGER_TYPE,SERVICE_NAME,QUOTA_NAME,QUOTA_STATUS,EXPECTED_ORG_QUOTA,EXPECTED_TAX_QUOTA,QUOTA_CONSUMPTION,QUOTA_USAGE,QUOTA_VALUE,ACTUAL_QUOTA_USAGE,SERVICE_EXTENDED_ATT1,SOURCE_FILENAME
-            FROM read_csv_auto(['{edrs_consum_dump1}','{edrs_consum_dump2}'], ignore_errors=True, union_by_name=True) 
-        """) 
+_count_flow = _load_count_flow()
+export_quota_consum_count = _count_flow.export_quota_consum_count
 
-        count = con.execute("SELECT COUNT(*) FROM pcrf_edrs").fetchone()[0] 
-        logger.info(f"Total pcrf processed rows: {count}") 
- 
-        con.execute(f""" 
-            CREATE OR REPLACE VIEW procera AS 
-            SELECT RUN_DATE,START_DATE,LANDLINE,TOTAL_BYTES,FRAUD_FLAG,PCRF_RESULT_CODE,RULE_MONITORING_KEY,SESSION_ID,CLOSE_CAUSE,PCRF_RULES_LIST            
-            FROM read_csv_auto('{procera_dump}', ignore_errors=True) 
-        """) 
 
-        count = con.execute("SELECT COUNT(*) FROM procera").fetchone()[0] 
-        logger.info(f"Total procera processed rows: {count}") 
- 
- 
-        con.execute(f""" 
-       CREATE OR REPLACE TABLE procera_vs_edrs AS
+def export_quota_consumption_cases(run_date: str, con=None):
 
-        SELECT
-            START_DATE,
-            EDRS_LANDLINE,
-            PROCERA_LANDLINE,
-            ROUND(EDRS_CONSUMPTION, 3) AS EDRS_CONSUMPTION,
-            ROUND(PROCERA_CONSUMPTION, 3) AS PROCERA_CONSUMPTION,
-            ROUND(VARIANCE, 3) AS VARIANCE,
-            ROUND(VARIANCE / NULLIF(PROCERA_CONSUMPTION, 0), 2) AS PERCENTAGE
-        FROM
-        (
-            SELECT
-                COALESCE(PROCERA.START_DATE, EDRS.EDR_DATE) AS START_DATE,
-                EDRS.MSISDN AS EDRS_LANDLINE,
-                PROCERA.LANDLINE AS PROCERA_LANDLINE,
-                EDRS.QUOTA_CONSUMPTION AS EDRS_CONSUMPTION,
-                (PROCERA.TOTAL_BYTES / 1024.0) AS PROCERA_CONSUMPTION,
+    logger = get_logger(
+        flow="quota_consumption_cases",
+        log_dir=None,
+        run_date=run_date
+    )
+
+    try:
+        if con is None:
+            con = duckdb_connection()
+
+        logger.info("###########################################################")
+        logger.info(f"###### quota_consumption_cases for run_date= {run_date} ######")
+        logger.info("###########################################################")
+
+        start_time = datetime.now()
+
+
+        pcrf_dump = f"/RAIDdata/PI/PI_PRJ/exports/pcrf_filtered_{run_date}*"
+        pcrf_consumption_dump = f"/RAIDdata/PI/PI_PRJ/exports/pcrf_consum_filtered_{run_date}*"
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE pcrf_src AS
+            SELECT RUN_DATE,MSISDN,CUSTOMER_STATUS
+            FROM read_csv_auto('{pcrf_dump}', all_varchar=true, ignore_errors=True)
+        """)
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE pcrf_consumption_src AS
+            SELECT RUN_DATE,MSISDN, SERVICE_NAME , EXPECTED_ORG_QUOTA,EXPECTED_TAX_QUOTA ,QUOTA_SUM
+            FROM read_csv_auto('{pcrf_consumption_dump}', all_varchar=true, ignore_errors=True)
+        """)
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE quota_consumption_cases AS
+            WITH consum AS (
+                SELECT TRY_CAST(RUN_DATE AS DATE)            AS run_date,
+                       MSISDN                                AS msisdn,
+                       SERVICE_NAME                          AS service_name,
+                       COALESCE(TRY_CAST(QUOTA_SUM AS DOUBLE),0)         AS quota_sum,
+                       COALESCE(TRY_CAST(EXPECTED_ORG_QUOTA AS DOUBLE),0)    AS expected_org_quota,
+                       TRY_CAST(EXPECTED_TAX_QUOTA AS DOUBLE) AS expected_tax_quota
+                FROM pcrf_consumption_src
+                WHERE TRY_CAST(RUN_DATE AS DATE) = CAST(strptime('{run_date}', '%Y%m%d') AS DATE)
+            )
+            SELECT *
+            FROM (
+                SELECT DISTINCT
+                       consum.run_date,
+                       consum.msisdn,
+                       consum.service_name,
+                       ROUND(consum.quota_sum / 1024 / 1024, 1) AS quota_sum_gb,
+                       consum.expected_org_quota,
+                       consum.expected_tax_quota,
+
+                       CASE
+                            WHEN ROUND(consum.quota_sum / 1024 / 1024, 1) = consum.expected_org_quota
+                            THEN 0
+
+                            WHEN ROUND(consum.quota_sum / 1024 / 1024, 1) =
+                                 (consum.expected_org_quota + consum.expected_tax_quota)
+                                 AND catalogue.pcrf_type LIKE '%PREPAID%'
+                                 AND catalogue.prod_type_name = 'Main Bundle'
+                            THEN 0
+
+                            WHEN ROUND(consum.quota_sum / 1024 / 1024, 1) <>
+                                 (consum.expected_org_quota + consum.expected_tax_quota)
+                                 AND catalogue.pcrf_type LIKE '%PREPAID%'
+                                 AND catalogue.prod_type_name = 'Main Bundle'
+                            THEN ROUND(consum.quota_sum / 1024 / 1024, 1)
+                                 - (consum.expected_org_quota + consum.expected_tax_quota)
+
+                            ELSE ROUND(consum.quota_sum / 1024 / 1024, 1)
+                                 - consum.expected_org_quota
+                       END AS variance,
+
+                       CASE
+                            WHEN catalogue.pcrf_type IS NULL THEN 'NA'
+                            ELSE catalogue.pcrf_type
+                       END AS pcrf_type,
+
+                       CASE
+                            WHEN consum.expected_org_quota = 0
+                             AND consum.expected_tax_quota = 0
+                            THEN 'EXCLUDED'
+                            ELSE 'INCLUDED'
+                       END AS lookup_inclusion
+
+                FROM consum
+
+                LEFT OUTER JOIN
                 (
-                    COALESCE((PROCERA.TOTAL_BYTES / 1024.0), 0)
-                    - COALESCE(EDRS.QUOTA_CONSUMPTION, 0)
-                ) AS VARIANCE
-            FROM
-            (
-                SELECT
-                    EDR_DATE,
-                    MSISDN,
-                    SUM(QUOTA_USAGE) AS QUOTA_CONSUMPTION
-                FROM pcrf_edrs
-                WHERE EDR_DATE = STRPTIME('{run_date}', '%Y%m%d') - INTERVAL 1 DAY
-                GROUP BY
-                    EDR_DATE,
-                    MSISDN
-            ) EDRS
+                    SELECT pcrf_service_name,
+                           pcrf_type,
+                           prod_type_name
+                    FROM PC_DSL
+                ) catalogue
+                    ON consum.service_name = catalogue.pcrf_service_name
 
-            FULL OUTER JOIN
-            (
-                SELECT
-                    START_DATE,
-                    LANDLINE,
-                    SUM(TOTAL_BYTES) AS TOTAL_BYTES
-                FROM procera
-                WHERE START_DATE = STRPTIME('{run_date}', '%Y%m%d') - INTERVAL 1 DAY
-                GROUP BY
-                    START_DATE,
-                    LANDLINE
-            ) PROCERA
-
-            ON CAST(EDRS.MSISDN AS VARCHAR) = CAST(PROCERA.LANDLINE AS VARCHAR)
-
-            WHERE
+                WHERE consum.msisdn IN
                 (
-                    COALESCE((PROCERA.TOTAL_BYTES / 1024.0), 0)
-                    - COALESCE(EDRS.QUOTA_CONSUMPTION, 0)
-                ) <> 0
-        );
-         """ ) 
- 
-     
-        count = con.execute("SELECT COUNT(*) FROM procera_vs_edrs").fetchone()[0] 
-        logger.info(f"Total processed rows: {count}") 
- 
-        logger.info(f"Exporting procera_vs_edrs_{day_minus_one}.csv ..") 
- 
-        con.execute(f"""COPY procera_vs_edrs TO '/project/PLATFORM_INTEGRITY/exports/procera_vs_edrs_{day_minus_one}.csv' (HEADER, DELIMITER ',')""") 
-        # logger.info(f"Inserting into PI.BSCS_IN_HLR_STATUS_MISMATCH table ..") 
-        # ctl_file = prepare_ctl("bscs_in_hlr_status_mismatch", run_date) 
-        # run_sqlldr("bscs_in_hlr_status_mismatch",run_date, ctl_file=ctl_file) 
-        # logger.info(f"Insertion done") 
- 
-        # logger.info(f"Validating inserted data ..") 
-        # validate_loaded_data( 
-        # flow_name="bscs_in_hlr_status_mismatch", 
-        # run_date=run_date, 
-        # expected_rows=count, 
-        # logger=logger) 
-        # logger.info("Inserted data validated successfully.") 
- 
-        end_time = datetime.now() 
-        logger.info(f"procera_vs_edrs_consum job finished") 
-        logger.info(f"procera_vs_edrs_consum total duration: {end_time - start_time}") 
-    except Exception as e: 
-        logger.exception(f"procera_vs_edrs_consum failed for run_date= {run_date} | error= {str(e)}") 
-        raise 
- 
- 
-if __name__ == "__main__": 
-    parser = argparse.ArgumentParser() 
-    parser.add_argument("--run_date", required=True) 
-    args = parser.parse_args() 
-    export_procera_vs_edrs(run_date=args.run_date) 
+                    SELECT MSISDN
+                    FROM pcrf_src
+                    WHERE CUSTOMER_STATUS = '1'
+                )
+            ) t
+            WHERE variance <> 0
+              AND service_name NOT LIKE '%Thrott%'
+              AND service_name NOT LIKE '%Double%'
+              AND service_name NOT LIKE '%Gift%'
+              AND service_name NOT LIKE '%Promo%'
+              AND quota_sum_gb NOT IN (expected_org_quota * 2,
+                                       expected_org_quota * 3,
+                                       expected_org_quota * 4,
+                                       expected_org_quota * 5)
+        """)
+
+        count = con.execute("SELECT COUNT(*) FROM quota_consumption_cases").fetchone()[0]
+        logger.info(f"Total processed rows: {count}")
+
+        if count == 0:
+            raise ValueError(f"quota_consumption_cases produced 0 rows for RUN_DATE= {run_date}; check source files and filters")
+
+        logger.info(f"Exporting quota_consumption_cases_{run_date}.csv ..")
+        con.execute(f"""COPY quota_consumption_cases TO '/project/PLATFORM_INTEGRITY/exports/quota_consumption_cases_{run_date}.csv' (HEADER, DELIMITER ',')""")
+
+        logger.info("Inserting into QUOTA_CONSUM_CASES table ..")
+        ctl_file = prepare_ctl("quota_consumption_cases", run_date)
+        run_sqlldr("quota_consumption_cases", run_date, ctl_file=ctl_file)
+        logger.info("Insertion done")
+
+        # count flow AFTER the file is exported (it reads exports/quota_consumption_cases_{run_date}.csv)
+        logger.info("Running quota_consum_count flow ..")
+        export_quota_consum_count(run_date, con=con)
+
+        end_time = datetime.now()
+        logger.info("quota_consumption_cases job finished")
+        logger.info(f"quota_consumption_cases total duration: {end_time - start_time}")
+    except Exception as e:
+        logger.exception(f"quota_consumption_cases failed for run_date= {run_date} | error= {str(e)}")
+        raise
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run_date", required=True)
+    args = parser.parse_args()
+    export_quota_consumption_cases(run_date=args.run_date)
 
 
 
-get ispired for the above query as it is correct 
+
+
+
+
+
+
+    
+RP7VFEPIDAT/RP7VFEPIDAT@RAIDPRD
+INSERT INTO RD_T_PCRF_QUOTA_CONSUM_CASES
+SELECT * FROM(
+SELECT DISTINCT to_date(CONSUM.RUN_DATE,'YYYYMMDD'),
+CONSUM.msisdn ,
+CONSUM.SERVICE_NAME AS SERVICE_NAME,
+ROUND(quota_sum/1024/1024,1) QUOTA_SUM_GB , EXPECTED_ORG_QUOTA , EXPECTED_TAX_QUOTA,
+CASE WHEN ROUND(QUOTA_SUM/1024/1024,1) = EXPECTED_ORG_QUOTA
+THEN 0
+WHEN ROUND(QUOTA_SUM/1024/1024,1) = (EXPECTED_ORG_QUOTA + EXPECTED_TAX_QUOTA) AND PCRF_TYPE like '%PREPAID%' AND PROD_TYPE_NAME = 'Main Bundle'
+THEN 0
+WHEN ROUND(QUOTA_SUM/1024/1024,1) != (EXPECTED_ORG_QUOTA + EXPECTED_TAX_QUOTA) AND PCRF_TYPE like '%PREPAID%' AND PROD_TYPE_NAME = 'Main Bundle'
+THEN (ROUND(QUOTA_SUM/1024/1024,1) - (EXPECTED_ORG_QUOTA+EXPECTED_TAX_QUOTA))
+ELSE (ROUND(QUOTA_SUM/1024/1024,1) - (EXPECTED_ORG_QUOTA))
+END "VARIANCE",
+CASE WHEN PCRF_TYPE IS NULL THEN 'NA' ELSE PCRF_TYPE END AS PCRF_TYPE ,
+case when Expected_Org_Quota ='0' and Expected_Tax_Quota='0'  and Expected_Throt_Quota='0' then 'EXCLUDED'
+else 'INCLUDED' end as LOOKUP_INCLUSION,
+CASE WHEN (SERVICE_NAME = 'Serv_DSL_Double_Quota_Pre'
+AND Main_Double_Sum.Main_Double_Quota_Sum < (Main_Double_Sum.Main_Quota_sum*2)) THEN 'Customer Experience'
+WHEN (SERVICE_NAME = 'Serv_DSL_Double_Quota_Pre' AND Main_Double_Sum.Main_Double_Quota_Sum > (Main_Double_Sum.Main_Quota_sum*2))
+THEN 'Revenue Loss'
+ELSE 'NOT Double Quota Case'
+END Double_Quota_Cases
+FROM RP7VFEPIDAT.PFM_PCRF_STG_CONSUM_FILTERED consum
+LEFT OUTER join (SELECT pcrf_service_name, PCRF_TYPE, PROD_TYPE_NAME FROM RP7VFEPIDAT.RD_T_DSL_PRODUCT_CATALOGUE) catalogue
+ON consum.service_name = catalogue.PCRF_SERVICE_NAME
+FULL outer JOIN (SELECT doub_main.MSISDN AS MSISDN ,doub_main.Main_Double_Quota_Sum , main_only.Main_Quota_sum FROM
+(SELECT MSISDN ,round(sum(QUOTA_SUM)/1024/1024,1) AS Main_Double_Quota_Sum , count(*) FROM RP7VFEPIDAT.PFM_PCRF_STG_CONSUM_FILTERED consum
+LEFT OUTER JOIN (SELECT DISTINCT pcrf_service_name, PCRF_TYPE, PROD_TYPE_NAME FROM RP7VFEPIDAT.RD_T_DSL_PRODUCT_CATALOGUE) catalogue
+ON consum.service_name = catalogue.PCRF_SERVICE_NAME
+WHERE (SERVICE_NAME = 'Serv_DSL_Double_Quota_Pre' or prod_type_name ='Main Bundle')
+GROUP BY MSISDN
+HAVING count(*)=2) doub_main
+FULL OUTER JOIN
+(SELECT msisdn , service_name , round(QUOTA_SUM/1024/1024,1) AS Main_Quota_sum FROM RP7VFEPIDAT.PFM_PCRF_STG_CONSUM_FILTERED con
+JOIN (SELECT DISTINCT pcrf_service_name, PCRF_TYPE, PROD_TYPE_NAME FROM RP7VFEPIDAT.RD_T_DSL_PRODUCT_CATALOGUE) cat
+ON con.service_name = cat.PCRF_SERVICE_NAME
+WHERE prod_type_name ='Main Bundle') main_only
+ON doub_main.msisdn = main_only.msisdn) Main_Double_Sum
+ON consum.msisdn =  Main_Double_Sum.MSISDN
+WHERE consum.msisdn IN (SELECT msisdn FROM RP7VFEPIDAT.PFM_PCRF_STG_FILTERED WHERE customer_status = 1))
+WHERE "VARIANCE" != 0
+AND service_name NOT LIKE  '%Thrott%'
+AND service_name NOT like '%Double%'
+AND service_name NOT LIKE '%Gift%'
+AND service_name NOT LIKE '%Promo%'
+AND QUOTA_SUM_GB NOT IN (EXPECTED_ORG_QUOTA*2 ,EXPECTED_ORG_QUOTA*3,EXPECTED_ORG_QUOTA*4,EXPECTED_ORG_QUOTA*5) --Repurchase Normal Cases
+AND NOT (SERVICE_NAME = 'Serv_DSL_Double_Quota_Pre' AND
+msisdn IN (SELECT doub_main.MSISDN FROM
+(SELECT MSISDN ,round(sum(QUOTA_SUM)/1024/1024,1) AS tot_q , count(*) FROM RP7VFEPIDAT.PFM_PCRF_STG_CONSUM_FILTERED consum
+JOIN (SELECT DISTINCT pcrf_service_name, PCRF_TYPE, PROD_TYPE_NAME FROM RP7VFEPIDAT.RD_T_DSL_PRODUCT_CATALOGUE) catalogue
+ON consum.service_name = catalogue.PCRF_SERVICE_NAME
+WHERE (SERVICE_NAME = 'Serv_DSL_Double_Quota_Pre' or prod_type_name ='Main Bundle')
+GROUP BY MSISDN
+HAVING count(*)=2) doub_main
+FULL OUTER JOIN
+(SELECT msisdn , service_name , round(QUOTA_SUM/1024/1024,1) AS m_qo FROM RP7VFEPIDAT.PFM_PCRF_STG_CONSUM_FILTERED con
+JOIN (SELECT DISTINCT pcrf_service_name, PCRF_TYPE, PROD_TYPE_NAME FROM RP7VFEPIDAT.RD_T_DSL_PRODUCT_CATALOGUE) cat
+ON con.service_name = cat.PCRF_SERVICE_NAME
+WHERE prod_type_name ='Main Bundle') main_only
+ON doub_main.msisdn = main_only.msisdn
+where doub_main.tot_q = 2* main_only.m_qo));
+COMMIT;
+exit;
+END
+
+
+
+teell me is there a different between two logic specidic in pre ot not? 
