@@ -1,328 +1,285 @@
-<RuleBlock>
-	<RuleBlock _comment="Trim reader variables">
-		<Iif>
-			<Not>
-				<Or>
-					<IsEmpty field="MSISDN"/>
-					<Equals constant="" ignorecase="false" target="MSISDN"/>
-				</Or>
-			</Not>
-			<Trim append="False" ignorecase="False" source="MSISDN" target="MSISDN"/>
-			<Assign constant="" rulekey="Assign" target="MSISDN"/>
-		</Iif>
-		<Iif>
-			<Not>
-				<Or>
-					<IsEmpty field="BILL_CYCLE"/>
-					<Equals constant="" ignorecase="false" target="BILL_CYCLE"/>
-				</Or>
-			</Not>
-			<Trim append="False" ignorecase="False" source="BILL_CYCLE" target="BILL_CYCLE"/>
-			<Assign constant="" rulekey="Assign" target="BILL_CYCLE"/>
-		</Iif>
-		<Iif>
-			<Not>
-				<Or>
-					<IsEmpty field="SERVICE_NAME"/>
-					<Equals constant="" ignorecase="false" target="SERVICE_NAME"/>
-				</Or>
-			</Not>
-			<Trim append="False" ignorecase="False" source="SERVICE_NAME" target="SERVICE_NAME"/>
-			<Assign constant="" rulekey="Assign" target="SERVICE_NAME"/>
-		</Iif>
-		<Iif>
-			<Not>
-				<Or>
-					<IsEmpty field="SVCPKG_NAME"/>
-					<Equals constant="" ignorecase="false" target="SVCPKG_NAME"/>
-				</Or>
-			</Not>
-			<Trim append="False" ignorecase="False" source="SVCPKG_NAME" target="SVCPKG_NAME"/>
-			<Assign constant="" rulekey="Assign" target="SVCPKG_NAME"/>
-		</Iif>
-		<Iif>
-			<Not>
-				<Or>
-					<IsEmpty field="VALID_DATE"/>
-					<Equals constant="" ignorecase="false" target="VALID_DATE"/>
-				</Or>
-			</Not>
-			<Trim append="False" ignorecase="False" source="VALID_DATE" target="VALID_DATE"/>
-			<Assign constant="" rulekey="Assign" target="VALID_DATE"/>
-		</Iif>
-		<Iif>
-			<Not>
-				<Or>
-					<IsEmpty field="QUOTA_STATUS"/>
-					<Equals constant="" ignorecase="false" target="QUOTA_STATUS"/>
-				</Or>
-			</Not>
-			<Trim append="False" ignorecase="False" source="QUOTA_STATUS" target="QUOTA_STATUS"/>
-			<Assign constant="" rulekey="Assign" target="QUOTA_STATUS"/>
-		</Iif>
-		<Iif>
-			<Not>
-				<Or>
-					<IsEmpty field="EXPIRY_DATE"/>
-					<Equals constant="" ignorecase="false" target="EXPIRY_DATE"/>
-				</Or>
-			</Not>
-			<Trim append="False" ignorecase="False" source="EXPIRY_DATE" target="EXPIRY_DATE"/>
-			<Assign constant="" rulekey="Assign" target="EXPIRY_DATE"/>
-		</Iif>
-		<Iif>
-			<Not>
-				<Or>
-					<IsEmpty field="THROT"/>
-					<Equals constant="" ignorecase="false" target="THROT"/>
-				</Or>
-			</Not>
-			<Trim append="False" ignorecase="False" source="THROT" target="THROT"/>
-			<Assign constant="" rulekey="Assign" target="THROT"/>
-		</Iif>
-		<Iif>
-			<Not>
-				<Or>
-					<IsEmpty field="CUSTOMER_STATUS"/>
-					<Equals constant="" ignorecase="false" target="CUSTOMER_STATUS"/>
-				</Or>
-			</Not>
-			<Trim append="False" ignorecase="False" source="CUSTOMER_STATUS" target="CUSTOMER_STATUS"/>
-			<Assign constant="" rulekey="Assign" target="CUSTOMER_STATUS"/>
-		</Iif>
-	</RuleBlock>
-	<RightTrim append="False" char="`" ignorecase="True" source="MSISDN" target="MSISDN"/>
-	<RightTrim append="False" char="-" ignorecase="True" source="MSISDN" target="MSISDN"/>
-	<RightTrim append="False" char="?" ignorecase="True" source="MSISDN" target="MSISDN"/>
-	<Length source="MSISDN" target="LEN_MSISDN"/>
-	<SubString from="1" length="4" source="MSISDN" target="MSISDN_FFN"/>
-	<Assign append="False" constant="2010" target="mMSISDN_VFE"/>
-	<Assign append="False" constant="2011" target="mMSISDN_ETS"/>
-	<Assign append="False" constant="2012" target="mMSISDN_MNIL"/>
-	<Iif>
-		<And>
-			<RegExpPart field="MSISDN" pattern="^[0-9]+.$"/>
-			<Not>
-				<RegExpPart field="MSISDN" pattern=".*[aA-zZ].*"/>
-			</Not>
-			<Not>
-				<RegExpPart field="MSISDN" pattern=".*`.*"/>
-			</Not>
-			<Not>
-				<RegExpPart field="MSISDN" pattern=".*\..*"/>
-			</Not>
-			<Not>
-				<RegExpPart field="MSISDN" pattern=".* .*"/>
-			</Not>
-			<Not>
-				<RegExpPart field="MSISDN" pattern=".*Â.*"/>
-			</Not>
-			<Not>
-				<Equals constant="" ignorecase="True" target="MSISDN"/>
-			</Not>
-			<Not>
-				<Or>
-					<Equals ignorecase="True" source="mMSISDN_VFE" target="MSISDN_FFN"/>
-					<Equals ignorecase="True" source="mMSISDN_ETS" target="MSISDN_FFN"/>
-					<Equals ignorecase="True" source="mMSISDN_MNIL" target="MSISDN_FFN"/>
-				</Or>
-			</Not>
-		</And>
-		<SetOutput output="1"/>
-		<SetOutput output="2"/>
-	</Iif>
-	<Iif>
-		<Not>
-			<Or>
-				<Equals constant="1" ignorecase="True" target="CUSTOMER_STATUS"/>
-				<Equals constant="65" ignorecase="True" target="CUSTOMER_STATUS"/>
-				<Equals constant="66" ignorecase="True" target="CUSTOMER_STATUS"/>
-			</Or>
-		</Not>
-		<SetOutput output="2"/>
-	</Iif>
-</RuleBlock>
+import os
+import sys
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, PROJECT_ROOT)
+
+import argparse
+from datetime import datetime, timedelta
+from config.duckdb_connection import duckdb_connection
+from utils.logger import get_logger
+from utils.export_to_oracle import prepare_ctl
+from utils.export_to_oracle import run_sqlldr
 
 
-<RuleBlock>
-	<Assign constant="2" rulekey="Assign" target="AUX_MSISDN"/>
-	<Assign append="TRUE" source="MSISDN" target="AUX_MSISDN"/>
-	<Case>
-		<Equals constant="1" ignorecase="True" target="CUSTOMER_STATUS"/>
-		<Assign append="FALSE" constant="1" target="AUX_CUSTOMER_STATUS"/>
-		<Equals constant="65" ignorecase="True" target="CUSTOMER_STATUS"/>
-		<Assign append="False" constant="2" target="AUX_CUSTOMER_STATUS"/>
-		<Equals constant="66" ignorecase="True" target="CUSTOMER_STATUS"/>
-		<Assign append="False" constant="3" target="AUX_CUSTOMER_STATUS"/>
-	</Case>
-	<RuleBlock _comment="RUN_DATE">
-		<Assign append="False" constant="20200101" rulekey="Assign" target="RUN_DATE"/>
-		<SubString append="False" from="9" length="8" source="FILENAME" target="RUN_DATE"/>
-	</RuleBlock>
-</RuleBlock>
+def export_quota_consumption_cases(run_date: str, con=None):
+
+    logger = get_logger(
+        flow="quota_consumption_cases",
+        log_dir=None,
+        run_date=run_date
+    )
+
+    try:
+        if con is None:
+            con = duckdb_connection()
+
+        logger.info("###########################################################")
+        logger.info(f"###### quota_consumption_cases for run_date= {run_date} ######")
+        logger.info("###########################################################")
+
+        start_time = datetime.now()
+
+
+        pcrf_dump = f"/RAIDdata/PI/PI_PRJ/exports/pcrf_filtered_{run_date}*"
+        pcrf_consumption_dump = f"/RAIDdata/PI/PI_PRJ/exports/pcrf_consum_filtered_{run_date}*"
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE pcrf_src AS
+            SELECT RUN_DATE,MSISDN,CUSTOMER_STATUS
+            FROM read_csv_auto('{pcrf_dump}', all_varchar=true, ignore_errors=True)
+        """)
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE pcrf_consumption_src AS
+            SELECT RUN_DATE,MSISDN, SERVICE_NAME , EXPECTED_ORG_QUOTA,EXPECTED_TAX_QUOTA ,QUOTA_SUM
+            FROM read_csv_auto('{pcrf_consumption_dump}', all_varchar=true, ignore_errors=True)
+        """)
+
+        con.execute(f"""
+            CREATE OR REPLACE TABLE quota_consumption_cases AS
+            WITH consum AS (
+                SELECT TRY_CAST(RUN_DATE AS DATE)            AS run_date,
+                       MSISDN                                AS msisdn,
+                       SERVICE_NAME                          AS service_name,
+                       COALESCE(TRY_CAST(QUOTA_SUM AS DOUBLE),0)         AS quota_sum,
+                       COALESCE(TRY_CAST(EXPECTED_ORG_QUOTA AS DOUBLE),0)    AS expected_org_quota,
+                       TRY_CAST(EXPECTED_TAX_QUOTA AS DOUBLE) AS expected_tax_quota
+                FROM pcrf_consumption_src
+                WHERE TRY_CAST(RUN_DATE AS DATE) = CAST(strptime('{run_date}', '%Y%m%d') AS DATE)
+            )
+            SELECT *
+            FROM (
+                SELECT DISTINCT
+                       consum.run_date,
+                       consum.msisdn,
+                       consum.service_name,
+                       ROUND(consum.quota_sum / 1024 / 1024, 1) AS quota_sum_gb,
+                       consum.expected_org_quota,
+                       consum.expected_tax_quota,
+
+                       CASE
+                            WHEN ROUND(consum.quota_sum / 1024 / 1024, 1) = consum.expected_org_quota
+                            THEN 0
+
+                            WHEN ROUND(consum.quota_sum / 1024 / 1024, 1) =
+                                 (consum.expected_org_quota + consum.expected_tax_quota)
+                                 AND catalogue.pcrf_type LIKE '%PREPAID%'
+                                 AND catalogue.prod_type_name = 'Main Bundle'
+                            THEN 0
+
+                            WHEN ROUND(consum.quota_sum / 1024 / 1024, 1) <>
+                                 (consum.expected_org_quota + consum.expected_tax_quota)
+                                 AND catalogue.pcrf_type LIKE '%PREPAID%'
+                                 AND catalogue.prod_type_name = 'Main Bundle'
+                            THEN ROUND(consum.quota_sum / 1024 / 1024, 1)
+                                 - (consum.expected_org_quota + consum.expected_tax_quota)
+
+                            ELSE ROUND(consum.quota_sum / 1024 / 1024, 1)
+                                 - consum.expected_org_quota
+                       END AS variance,
+
+                       CASE
+                            WHEN catalogue.pcrf_type IS NULL THEN 'NA'
+                            ELSE catalogue.pcrf_type
+                       END AS pcrf_type,
+
+                       CASE
+                            WHEN consum.expected_org_quota = 0
+                             AND consum.expected_tax_quota = 0
+                            THEN 'EXCLUDED'
+                            ELSE 'INCLUDED'
+                       END AS lookup_inclusion
+
+                FROM consum
+
+                LEFT OUTER JOIN
+                (
+                    SELECT pcrf_service_name,
+                           pcrf_type,
+                           prod_type_name
+                    FROM PC_DSL
+                ) catalogue
+                    ON consum.service_name = catalogue.pcrf_service_name
+
+                WHERE consum.msisdn IN
+                (
+                    SELECT MSISDN
+                    FROM pcrf_src
+                    WHERE CUSTOMER_STATUS = '1'
+                )
+            ) t
+            WHERE variance <> 0
+              AND service_name NOT LIKE '%Thrott%'
+              AND service_name NOT LIKE '%Double%'
+              AND service_name NOT LIKE '%Gift%'
+              AND service_name NOT LIKE '%Promo%'
+              AND quota_sum_gb NOT IN (expected_org_quota * 2,
+                                       expected_org_quota * 3,
+                                       expected_org_quota * 4,
+                                       expected_org_quota * 5)
+        """)
+
+        count = con.execute("SELECT COUNT(*) FROM quota_consumption_cases").fetchone()[0]
+        logger.info(f"Total processed rows: {count}")
+
+        if count == 0:
+            raise ValueError(f"quota_consumption_cases produced 0 rows for RUN_DATE= {run_date}; check source files and filters")
+
+        logger.info(f"Exporting quota_consumption_cases_{run_date}.csv ..")
+        con.execute(f"""COPY quota_consumption_cases TO '/project/PLATFORM_INTEGRITY/exports/quota_consumption_cases_{run_date}.csv' (HEADER, DELIMITER ',')""")
+
+#POSTPAID
+        con.execute("""
+            CREATE OR REPLACE TABLE postpaid_quota_consumption_cases AS
+            SELECT TRY_CAST(RUN_DATE AS DATE)            AS RUN_DATE,
+                   MSISDN,
+                   SERVICE_NAME,
+                   TRY_CAST(QUOTA_SUM_GB AS DOUBLE)       AS QUOTA_SUM_GB,
+                   TRY_CAST(EXPECTED_ORG_QUOTA AS DOUBLE) AS EXPECTED_ORG_QUOTA,
+                   TRY_CAST(EXPECTED_TAX_QUOTA AS DOUBLE) AS EXPECTED_TAX_QUOTA,
+                   TRY_CAST(VARIANCE AS DOUBLE)           AS VARIANCE,
+                   PCRF_TYPE,
+                   LOOKUP_INCLUSION
+            FROM quota_consumption_cases
+            WHERE PCRF_TYPE = 'POSTPAID'
+        """)
+
+        count = con.execute("SELECT COUNT(*) FROM postpaid_quota_consumption_cases").fetchone()[0]
+        logger.info(f"Total processed rows: {count}")
+
+        if count == 0:
+            raise ValueError(f"postpaid_quota_consumption_cases produced 0 rows for RUN_DATE= {run_date}; check source files and filters")
+
+        logger.info(f"Exporting postpaid_quota_consumption_cases_{run_date}.csv ..")
+        con.execute(f"""COPY postpaid_quota_consumption_cases TO '/project/PLATFORM_INTEGRITY/exports/postpaid_quota_consumption_cases_{run_date}.csv' (HEADER, DELIMITER ',')""")
+
+
+#PREPAID
+        con.execute("""
+            CREATE OR REPLACE TABLE prepaid_quota_consumption_cases AS
+            SELECT TRY_CAST(RUN_DATE AS DATE)            AS RUN_DATE,
+                   MSISDN,
+                   SERVICE_NAME,
+                   TRY_CAST(QUOTA_SUM_GB AS DOUBLE)       AS QUOTA_SUM_GB,
+                   TRY_CAST(EXPECTED_ORG_QUOTA AS DOUBLE) AS EXPECTED_ORG_QUOTA,
+                   TRY_CAST(EXPECTED_TAX_QUOTA AS DOUBLE) AS EXPECTED_TAX_QUOTA,
+                   TRY_CAST(VARIANCE AS DOUBLE)           AS VARIANCE,
+                   PCRF_TYPE,
+                   LOOKUP_INCLUSION
+            FROM quota_consumption_cases
+            WHERE PCRF_TYPE IN ('PREPAID', 'PREPAID-POSTPAID')
+        """)
+
+        count = con.execute("SELECT COUNT(*) FROM prepaid_quota_consumption_cases").fetchone()[0]
+        logger.info(f"Total processed rows: {count}")
+
+        if count == 0:
+            raise ValueError(f"prepaid_quota_consumption_cases produced 0 rows for RUN_DATE= {run_date}; check source files and filters")
+
+        logger.info(f"Exporting prepaid_quota_consumption_cases_{run_date}.csv ..")
+        con.execute(f"""COPY prepaid_quota_consumption_cases TO '/project/PLATFORM_INTEGRITY/exports/prepaid_quota_consumption_cases_{run_date}.csv' (HEADER, DELIMITER ',')""")
+
+
+#COUNT
+        con.execute("""
+            CREATE OR REPLACE TABLE quota_consum_count AS
+            WITH PCRF_Total_Base AS
+            (
+                SELECT TRY_CAST(RUN_DATE AS DATE) AS RUN_DATE,
+                       COUNT(DISTINCT MSISDN)     AS PCRF_TOTAL_BASE
+                FROM pcrf_src
+                GROUP BY 1
+            ),
+            QUOTA_CONSUM AS
+            (
+                SELECT TRY_CAST(RUN_DATE AS DATE) AS RUN_DATE,
+                       CASE
+                           WHEN PCRF_TYPE IN ('PREPAID', 'PREPAID-POSTPAID')
+                               THEN 'PREPAID'
+                           ELSE PCRF_TYPE
+                       END AS PCRF_TYPE_GROUP,
+                       COUNT(MSISDN) AS QUOTA_CONSUM_COUNT
+                FROM quota_consumption_cases
+                GROUP BY 1, 2
+            )
+            SELECT
+                B.RUN_DATE,
+                SUM(Q.QUOTA_CONSUM_COUNT)                                              AS QUOTA_CONSUM_COUNT,
+                B.PCRF_TOTAL_BASE,
+                (B.PCRF_TOTAL_BASE - SUM(Q.QUOTA_CONSUM_COUNT))                        AS VARIANCE,
+                ROUND((SUM(Q.QUOTA_CONSUM_COUNT) / NULLIF(B.PCRF_TOTAL_BASE, 0)) * 100, 3) AS PERCENTAGE,
+                Q.PCRF_TYPE_GROUP                                                      AS PCRF_TYPE
+            FROM PCRF_Total_Base B
+            JOIN QUOTA_CONSUM Q
+                ON B.RUN_DATE = Q.RUN_DATE
+            GROUP BY
+                B.RUN_DATE,
+                B.PCRF_TOTAL_BASE,
+                Q.PCRF_TYPE_GROUP
+        """)
+
+        count = con.execute("SELECT COUNT(*) FROM quota_consum_count").fetchone()[0]
+        logger.info(f"Total processed rows: {count}")
+
+        if count == 0:
+            raise ValueError(f"quota_consum_count produced 0 rows for RUN_DATE= {run_date}; check source files and filters")
+
+        logger.info(f"Exporting quota_consum_count_{run_date}.csv ..")
+        con.execute(f"""
+            COPY (SELECT * FROM quota_consum_count ORDER BY PCRF_TYPE)
+            TO '/project/PLATFORM_INTEGRITY/exports/quota_consum_count_{run_date}.csv' (HEADER, DELIMITER ',')
+        """)
 
 
 
-#!/bin/bash
-export GLOBAL_DB_ORACLE_SERVICE=RAIDDB
-$ORACLE_HOME/bin/sqlplus -s <<END
-$1/$2@$GLOBAL_DB_ORACLE_SERVICE
+        logger.info("Inserting into QUOTA_CONSUM_CASES table ..")
+        ctl_file = prepare_ctl("quota_consumption_cases", run_date)
+        run_sqlldr("quota_consumption_cases", run_date, ctl_file=ctl_file)
+        logger.info("Insertion done")
+
+        logger.info("Inserting into POSTPAID_QUOTA_CONSUMPTION_CASES table ..")
+        ctl_file = prepare_ctl("postpaid_quota_consumption_cases", run_date)
+        run_sqlldr("postpaid_quota_consumption_cases", run_date, ctl_file=ctl_file)
+        logger.info("Insertion done")
+
+        logger.info("Inserting into QUOTA_CONSUM_COUNT table ..")
+        ctl_file = prepare_ctl("quota_consum_count", run_date)
+        run_sqlldr("quota_consum_count", run_date, ctl_file=ctl_file)
+        logger.info("Insertion done")
+
+        end_time = datetime.now()
+        logger.info("quota_consumption_cases job finished")
+        logger.info(f"quota_consumption_cases total duration: {end_time - start_time}")
+    except Exception as e:
+        logger.exception(f"quota_consumption_cases failed for run_date= {run_date} | error= {str(e)}")
+        raise
 
 
-DROP TABLE pi_pcrf_tmp_ranking;
-
-DROP TABLE pi_pcrf_tmp_ranking_dups;
-
-DROP TABLE pi_pcrf_stg_temp;
-
-
-insert into pfm_pcrf
-SELECT DISTINCT pcrf_stg.MSISDN, BILL_CYCLE, SERVICE_NAME, SVCPKG_NAME, VALID_DATE, EXPIRY_DATE, QUOTA_STATUS, RUN_DATE, CUSTOMER_STATUS,
-THROT_FLAG,
-PROD_TYPE_NAME FROM RP7VFEPIDAT.PFM_PCRF_STG pcrf_stg
-left OUTER JOIN (SELECT DISTINCT PCRF_SERVICE_NAME,PROD_TYPE_NAME  FROM RP7VFEPIDAT.RD_T_DSL_PRODUCT_CATALOGUE WHERE PROD_TYPE_NAME != 'DSL Status'
-UNION
-SELECT DISTINCT TM_LK.PCRF_SERVICE_NAME , 'Main Bundle' PROD_TYPE_NAME FROM RP7VFEPIDAT.RD_LK_TMCODE_VS_SERVICE_NAME TM_LK) OS
-ON SERVICE_NAME = OS.PCRF_SERVICE_NAME;
-commit;
-
-CREATE TABLE pi_pcrf_stg_temp AS
-SELECT DISTINCT pcrf_stg.MSISDN, BILL_CYCLE, SERVICE_NAME, SVCPKG_NAME, VALID_DATE, EXPIRY_DATE, QUOTA_STATUS, RUN_DATE, CUSTOMER_STATUS,
-THROT_FLAG,
-PROD_TYPE_NAME FROM RP7VFEPIDAT.PFM_PCRF_STG pcrf_stg
-left OUTER JOIN (SELECT DISTINCT PCRF_SERVICE_NAME,PROD_TYPE_NAME  FROM RP7VFEPIDAT.RD_T_DSL_PRODUCT_CATALOGUE WHERE PROD_TYPE_NAME != 'DSL Status'
-UNION
-SELECT DISTINCT TM_LK.PCRF_SERVICE_NAME , 'Main Bundle' PROD_TYPE_NAME FROM RP7VFEPIDAT.RD_LK_TMCODE_VS_SERVICE_NAME TM_LK) OS
-ON SERVICE_NAME = OS.PCRF_SERVICE_NAME;
-COMMIT;
-
-CREATE TABLE pi_pcrf_tmp_ranking_dups AS
-SELECT *
-FROM pi_pcrf_stg_temp
-WHERE msisdn IN
-  (SELECT msisdn FROM pi_pcrf_stg_temp WHERE service_name NOT LIKE '%Addon%' AND service_name NOT LIKE '%ADN%' GROUP BY msisdn HAVING COUNT(1) > 1
-  );
-
-CREATE TABLE pi_pcrf_tmp_ranking AS
-SELECT MSISDN,
-  BILL_CYCLE,
-  SERVICE_NAME,
-  SVCPKG_NAME,
-  VALID_DATE,
-  EXPIRY_DATE,
-  QUOTA_STATUS,
-  CUSTOMER_STATUS,
-  RUN_DATE, THROT_FLAG,PROD_TYPE_NAME,
-  RN
-FROM
-(SELECT MSISDN,
-    BILL_CYCLE,
-    SERVICE_NAME,
-    SVCPKG_NAME,
-    VALID_DATE,
-    EXPIRY_DATE,
-    QUOTA_STATUS,
-    CUSTOMER_STATUS,
-    RUN_DATE, THROT_FLAG,
-    PROD_TYPE_NAME,
-        RANK() OVER(PARTITION BY MSISDN, PROD_TYPE_NAME ORDER BY NVL(EXPIRY_DATE, 0) DESC, rownum asc) AS RN
-        FROM (pi_pcrf_tmp_ranking_dups) WHERE service_name NOT LIKE '%Addon%' AND service_name NOT LIKE '%ADN%' AND service_name NOT LIKE '%Throttling%'
-                ) where RN = 1
-        AND (SERVICE_NAME NOT LIKE '%ADSL_OnHold%')
-        AND (SERVICE_NAME NOT LIKE '%Serv_ADSL_Micro_Th%');
-
-DELETE
-FROM pi_pcrf_stg_temp
-WHERE msisdn IN
-  (SELECT msisdn FROM pi_pcrf_tmp_ranking
-  ) AND service_name NOT LIKE '%Addon%' AND service_name NOT LIKE '%ADN%' ;
-COMMIT;
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run_date", required=True)
+    args = parser.parse_args()
+    export_quota_consumption_cases(run_date=args.run_date)
 
 
-INSERT
-INTO pi_pcrf_stg_temp
-  (
-    MSISDN,
-    BILL_CYCLE,
-    SERVICE_NAME,
-    SVCPKG_NAME,
-    VALID_DATE,
-    EXPIRY_DATE,
-    QUOTA_STATUS,
-    CUSTOMER_STATUS,
-    RUN_DATE,
-    PROD_TYPE_NAME
-  )
-SELECT MSISDN,
-  BILL_CYCLE,
-  SERVICE_NAME,
-  SVCPKG_NAME,
-  VALID_DATE,
-  EXPIRY_DATE,
-  QUOTA_STATUS,
-  CUSTOMER_STATUS,
-  RUN_DATE, PROD_TYPE_NAME
-FROM pi_pcrf_tmp_ranking ;
-COMMIT;
 
 
-TRUNCATE TABLE pfm_pcrf_stg_FILTERED;
-
-INSERT
-INTO pfm_pcrf_STG_FILTERED
-  (
-    MSISDN,
-    BILL_CYCLE,
-    SERVICE_NAME,
-    SVCPKG_NAME,
-    VALID_DATE,
-    EXPIRY_DATE,
-    QUOTA_STATUS,
-    CUSTOMER_STATUS,
-    RUN_DATE, THROT_FLAG,PACKAGE_type
-  )
-SELECT MSISDN,
-  BILL_CYCLE,
-  SERVICE_NAME,
-  SVCPKG_NAME,
-  VALID_DATE,
-  EXPIRY_DATE,
-  QUOTA_STATUS,
-  CUSTOMER_STATUS,
-  RUN_DATE, THROT_FLAG, PROD_TYPE_NAME
-FROM pi_pcrf_stg_temp ;
-COMMIT;
-
-INSERT
-INTO pfm_pcrf_FILTERED
-  (
-    MSISDN,
-    BILL_CYCLE,
-    SERVICE_NAME,
-    SVCPKG_NAME,
-    VALID_DATE,
-    EXPIRY_DATE,
-    QUOTA_STATUS,
-    CUSTOMER_STATUS,
-    RUN_DATE, THROT_FLAG,PACKAGE_type
-  )
-SELECT MSISDN,
-  BILL_CYCLE,
-  SERVICE_NAME,
-  SVCPKG_NAME,
-  VALID_DATE,
-  EXPIRY_DATE,
-  QUOTA_STATUS,
-  CUSTOMER_STATUS,
-  to_date(RUN_DATE, 'YYYYMMDD'), THROT_FLAG,PACKAGE_type
-FROM PFM_PCRF_STG_FILTERED;
-COMMIT;
 
 
-exec dbms_stats.gather_table_stats(ownname=>'RP7VFEPIDAT', tabname=>'pfm_pcrf_stg_filtered', estimate_percent => 15, degree => 4, cascade => true, method_opt => 'FOR ALL COLUMNS SIZE AUTO');
-
-EXIT;
 
 
-the above is the production which is the shared samples were exists normally what is the different any why it is nt exist from the script i shared
 
+	if i want to add count for pre and post as well and export files for them
+
+	then i want to export and add tables for pre and post cases as well from files 
