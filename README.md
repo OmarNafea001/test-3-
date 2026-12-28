@@ -1,3 +1,84 @@
+#!/bin/bash
+
+file_name=/apps/raidprd/raid-prj/scripts/logs/PCRF_QUOTA_CONSUM_Count.log
+
+$ORACLE_HOME/bin/sqlplus -s > $file_name <<END
+RP7VFEPIDAT/RP7VFEPIDAT@RAIDDB
+INSERT INTO RP7VFEPIDAT.PCRF_QUOTA_CONSUM_Count
+WITH PCRF_Total_Base AS
+(
+    SELECT run_date, COUNT(DISTINCT MSISDN) AS PCRF_Total_Base
+    FROM RP7VFEPIDAT.PFM_PCRF_FILTERED
+    WHERE run_date = TO_DATE($1, 'YYYYMMDD')
+    GROUP BY run_date
+),
+QUOTA_CONSUM AS
+(
+    SELECT RUN_DATE,
+           CASE
+               WHEN PCRF_TYPE IN ('PREPAID', 'PREPAID-POSTPAID')
+                   THEN 'PREPAID'
+               ELSE PCRF_TYPE
+           END AS PCRF_TYPE_GROUP,
+           COUNT(DISTINCT MSISDN) AS QUOTA_CONSUM_COUNT
+    FROM RP7VFEPIDAT.RD_T_PCRF_QUOTA_CONSUM_CASES
+    WHERE run_date = TO_DATE($1, 'YYYYMMDD')
+    GROUP BY RUN_DATE,
+             CASE
+                 WHEN PCRF_TYPE IN ('PREPAID', 'PREPAID-POSTPAID')
+                     THEN 'PREPAID'
+                 ELSE PCRF_TYPE
+             END
+)
+SELECT
+    B.RUN_DATE,
+    SUM(Q.QUOTA_CONSUM_COUNT) AS QUOTA_CONSUM_COUNT,
+    B.PCRF_TOTAL_BASE,
+    (B.PCRF_TOTAL_BASE - SUM(Q.QUOTA_CONSUM_COUNT)) AS VARIANCE,
+    ROUND((SUM(Q.QUOTA_CONSUM_COUNT) / B.PCRF_TOTAL_BASE) * 100, 3) AS PERCENTAGE,
+    Q.PCRF_TYPE_GROUP AS PCRF_TYPE
+FROM PCRF_Total_Base B
+JOIN QUOTA_CONSUM Q
+    ON B.RUN_DATE = Q.RUN_DATE
+GROUP BY
+    B.RUN_DATE,
+    B.PCRF_TOTAL_BASE,
+    Q.PCRF_TYPE_GROUP
+ORDER BY Q.PCRF_TYPE_GROUP;
+
+COMMIT;
+EXIT;
+
+
+this is main script for count which result this :
+
+PCRF_TOTAL_BASE Vs QUOTA CONSUM
+Filters
+Run_Date
+1
+PCRF_Total_Base
+Quota_Consum_Count
+Variance
+Percentage
+PCRF_QUOTA_CONSUM_Count_PCRF_TYPE
+2026-12-2714824217214823490.005NA
+2026-12-271482421259214798290.175POSTPAID
+2026-12-27148242174114816800.05PREPAID
+2026-12-2614823047214822320.005NA
+2026-12-26148230475014815540.051PREPAID
+2026-12-261482304258214797220.174POSTPAID
+2026-12-25148261475514818590.051PREPAID
+2026-12-2514826147214825420.005NA
+2026-12-251482614256914800450.173POSTPAID
+2026-12-241482215258814796270.175POSTPAID
+2026-12-24148221574814814670.05PREPAID
+2026-12-2414822157614821390.005NA
+
+
+
+
+i want this to : give me the count also i want to create 2 files for pre and post count and add table part for both: 
+
 import os
 import sys
 
@@ -248,9 +329,14 @@ def export_quota_consumption_cases(run_date: str, con=None):
         run_sqlldr("quota_consumption_cases", run_date, ctl_file=ctl_file)
         logger.info("Insertion done")
 
-        logger.info("Inserting into POSTPAID_QUOTA_CONSUMPTION_CASES table ..")
+        logger.info("Inserting into POSTPAID_QUOTA_CONSUM_CASES table ..")
         ctl_file = prepare_ctl("postpaid_quota_consumption_cases", run_date)
         run_sqlldr("postpaid_quota_consumption_cases", run_date, ctl_file=ctl_file)
+        logger.info("Insertion done")
+
+        logger.info("Inserting into PREPAID_QUOTA_CONSUM_CASES table ..")
+        ctl_file = prepare_ctl("prepaid_quota_consumption_cases", run_date)
+        run_sqlldr("prepaid_quota_consumption_cases", run_date, ctl_file=ctl_file)
         logger.info("Insertion done")
 
         logger.info("Inserting into QUOTA_CONSUM_COUNT table ..")
@@ -271,15 +357,3 @@ if __name__ == "__main__":
     parser.add_argument("--run_date", required=True)
     args = parser.parse_args()
     export_quota_consumption_cases(run_date=args.run_date)
-
-
-
-
-
-
-
-
-
-	if i want to add count for pre and post as well and export files for them
-
-	then i want to export and add tables for pre and post cases as well from files 
